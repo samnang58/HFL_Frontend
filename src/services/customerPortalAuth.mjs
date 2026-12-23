@@ -142,6 +142,17 @@ export function createCustomerPortalAuth({
         }
     }
 
+    async function createTelegramLinkCode() {
+        const token = getToken();
+        if (!token) throw new Error('Customer session is required.');
+        const result = await request('/customer/telegram/link-code', { method: 'POST', token });
+        if (getToken() !== token || !/^[A-F0-9]{24}$/.test(result?.code ?? '') ||
+            !Number.isFinite(Date.parse(result?.expires_at))) {
+            throw new Error('Invalid linking code or expired session.');
+        }
+        return result;
+    }
+
     async function logout() {
         const token = getToken();
 
@@ -161,5 +172,6 @@ export function createCustomerPortalAuth({
         me,
         logout,
         clearSession,
+        createTelegramLinkCode,
     };
 }
