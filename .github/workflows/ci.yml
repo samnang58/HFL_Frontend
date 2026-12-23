@@ -1,0 +1,31 @@
+name: Frontend CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: frontend-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build frontend
+        run: docker build --target build --tag hfl-frontend:ci-build .
+      - name: Run Node tests
+        run: docker run --rm --network none hfl-frontend:ci-build sh -ec 'node --test tests/*.test.mjs'
+      - name: Build Nginx image
+        run: docker build --tag hfl-frontend:ci .
+      - name: Validate Nginx runtime configuration
+        run: |
+          docker run --rm --network none --add-host hfl-backend:127.0.0.1 \
+            --entrypoint sh hfl-frontend:ci -ec 'nginx -t; test -s /usr/share/nginx/html/index.html'
