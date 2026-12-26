@@ -53,6 +53,15 @@ export default function CustomerPortal() {
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [linkCode, setLinkCode] = useState(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkError, setLinkError] = useState('');
+
+  useEffect(() => {
+    if (!linkCode) return;
+    const timer = setTimeout(() => setLinkCode(null), Math.max(0, Date.parse(linkCode.expires_at) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [linkCode]);
 
   useEffect(() => {
     let active = true;
@@ -108,8 +117,24 @@ export default function CustomerPortal() {
     }
   }
 
+  async function handleTelegramLink() {
+    if (linkBusy || busy) return;
+    setLinkBusy(true);
+    setLinkCode(null);
+    setLinkError('');
+    try {
+      setLinkCode(await auth.createTelegramLinkCode());
+    } catch (err) {
+      setLinkError(errorMessage(err));
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
   async function handleLogout() {
-    if (busy) return;
+    if (busy || linkBusy) return;
+    setLinkCode(null);
+    setLinkError('');
 
     setBusy(true);
     setError('');
@@ -247,7 +272,7 @@ export default function CustomerPortal() {
         <button
           type="button"
           onClick={handleLogout}
-          disabled={busy}
+          disabled={busy || linkBusy}
           className="h-10 px-4 border rounded-lg text-sm font-semibold inline-flex items-center gap-2"
         >
           <LogOut size={16} />
@@ -290,6 +315,19 @@ export default function CustomerPortal() {
             <p><b>Phone:</b> {customer.phone || '—'}</p>
             <p><b>Email:</b> {customer.email || '—'}</p>
           </div>
+          <section className="mt-5 border-t border-slate-200 pt-4 space-y-3">
+            <h3 className="font-bold flex items-center gap-2"><Bell size={18} /> Telegram tracking &amp; notifications</h3>
+            <p className="text-sm text-slate-600">Generate a private linking code. Open the HFL Telegram bot confirmed by staff, send /start, then send the code. Never share it with anyone else.</p>
+            <button type="button" onClick={handleTelegramLink} disabled={linkBusy || busy}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+              {linkBusy ? 'Generating…' : 'Generate Telegram linking code'}
+            </button>
+            {linkError && <p role="alert" className="text-sm text-red-600">{linkError}</p>}
+            {linkCode && <div role="status" className="rounded-lg bg-blue-50 p-3 space-y-1">
+              <p className="break-all font-mono font-semibold text-blue-900">{linkCode.code}</p>
+              <p className="text-xs text-slate-600">Expires: {new Date(linkCode.expires_at).toLocaleTimeString()}. Single use. Generating another code invalidates this one.</p>
+            </div>}
+          </section>
         </Card>
 
         <Card>

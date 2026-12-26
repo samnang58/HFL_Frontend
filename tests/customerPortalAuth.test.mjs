@@ -189,3 +189,62 @@ test('rate limiting does not create a session', async () => {
 
     assert.equal(storage.getItem(CUSTOMER_TOKEN_KEY), null);
 });
+
+const LINK_CODE = '0123456789ABCDEF01234567';
+const futureExpiry = () => new Date(Date.now() + 300000).toISOString();
+
+test('Telegram linking requires a customer session, never a staff token', async () => {
+    const { auth, calls } = setup(() => {
+        throw new Error('Unexpected request');
+    });
+    await assert.rejects(auth.createTelegramLinkCode(), /Customer session is required/);
+    assert.equal(calls.length, 0);
+});
+
+test('Telegram link code uses customer authentication and exposes only expected fields', async () => {
+    const expiry = futureExpiry();
+    const { auth, storage, calls, values } = setup(() =>
+        response({ code: LINK_CODE, expires_at: expiry, unexpected: 'ignored' })
+    );
+    storage.setItem(CUSTOMER_TOKEN_KEY, 'synthetic-customer-token');
+    assert.deepEqual(await auth.createTelegramLinkCode(), { code: LINK_CODE, expires_at: expiry });
+    assert.equal(calls[0].url, '/api/v1/customer/telegram/link-code');
+    assert.equal(calls[0].options.method, 'POST');
+    assert.equal(calls[0].options.headers.Authorization, 'Bearer synthetic-customer-token');
+    assert.equal(calls[0].options.cache, 'no-store');
+    assert.equal(calls[0].options.body, undefined);
+    assert.ok(!JSON.stringify([...values]).includes(LINK_CODE));
+    assert.equal(storage.getItem(STAFF_KEY), 'synthetic-staff-token');
+});
+
+test('Telegram code rejects malformed, expired, and non-string responses', async () => {
+    const invalid = [
+        { code: [LINK_CODE], expires_at: futureExpiry() },
+        { code: LINK_CODE + '\n', expires_at: futureExpiry() },
+        { code: LINK_CODE.toLowerCase(), expires_at: futureExpiry() },
+        { code: LINK_CODE, expires_at: 'invalid' },
+        { code: LINK_CODE, expires_at: new Date(Date.now() - 60000).toISOString() },
+    ];
+    for (const data of invalid) {
+        const { auth, storage } = setup(() => response(data));
+        storage.setItem(CUSTOMER_TOKEN_KEY, 'synthetic-customer-token');
+        await assert.rejects(auth.createTelegramLinkCode(), /Invalid linking code or expired session/);
+    }
+});
+
+test('Telegram code from a superseded customer session is rejected', async () => {
+    let finish;
+    const { auth, storage } = setup(() => new Promise(resolve => { finish = resolve; }));
+    storage.setItem(CUSTOMER_TOKEN_KEY, 'first-synthetic-customer-token');
+    const pending = auth.createTelegramLinkCode();
+    storage.setItem(CUSTOMER_TOKEN_KEY, 'second-synthetic-customer-token');
+    finish(response({ code: LINK_CODE, expires_at: futureExpiry() }));
+    await assert.rejects(pending, /Invalid linking code or expired session/);
+});
+
+test('Telegram rate limit is reported without retrying', async () => {
+    const { auth, storage, calls } = setup(() => response(null, 429));
+    storage.setItem(CUSTOMER_TOKEN_KEY, 'synthetic-customer-token');
+    await assert.rejects(auth.createTelegramLinkCode(), error => error.status === 429);
+    assert.equal(calls.length, 1);
+});
